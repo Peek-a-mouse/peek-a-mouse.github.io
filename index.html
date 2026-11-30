@@ -189,6 +189,9 @@ body{font-family:'Outfit',sans-serif;background:var(--bg);color:var(--txt);displ
 #up-resizer{position:absolute;top:0;left:0;bottom:0;width:5px;cursor:col-resize;background:transparent;z-index:10;transition:background .15s;}
 #up-resizer:hover,#up-resizer.dragging{background:var(--acc);}
 .upt{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--txt3);margin-bottom:7px;padding:0 5px;}
+.su-bots-toggle{width:100%;margin:0 0 7px;padding:6px 8px;border:1px solid var(--border);background:var(--bg3);color:var(--txt2);border-radius:7px;font:inherit;font-size:11px;font-weight:600;cursor:pointer;text-align:left;}
+.su-bots-toggle[aria-pressed="true"]{border-color:var(--green);color:var(--green);}
+.virtual-user{cursor:default;}
 /* Wide nick truncation with tooltip */
 .ui{position:relative;min-width:0;}
 .ui .un{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:calc(100% - 72px);min-width:40px;}
@@ -507,6 +510,7 @@ body{font-family:'Outfit',sans-serif;background:var(--bg);color:var(--txt);displ
       <div class="upt" style="margin:0;padding:0;border:none;">👥 Пользователи</div>
       <button class="up-close-btn" onclick="togUP()" title="Закрыть">✕</button>
     </div>
+    <button id="su-bots-toggle" class="su-bots-toggle" type="button" style="display:none" onclick="toggleVirtualBots()" aria-pressed="false">Виртуальные участники: выкл</button>
     <div id="ul" onclick="if(event.target===this)togUP()"></div>
   </div>
 </div>
@@ -697,6 +701,20 @@ window.selGender=g2=>{
 
 // ── SUPERUSER ──
 const SUPERUSER = { login: 'max', password: 'yura086004' };
+const VIRTUAL_BOTS = [
+  {uid:'virtual_bot_kostya',name:'Костя',gender:'m',isVirtual:true},
+  {uid:'virtual_bot_anton',name:'Антон',gender:'m',isVirtual:true},
+  {uid:'virtual_bot_seryi_volk',name:'Серый Волк',gender:'m',isVirtual:true},
+  {uid:'virtual_bot_brodyaga',name:'Бродяга',gender:'m',isVirtual:true},
+  {uid:'virtual_bot_dmitriy_85',name:'Дмитрий_85',gender:'m',isVirtual:true},
+  {uid:'virtual_bot_angel',name:'Ангел',gender:'f',isVirtual:true},
+  {uid:'virtual_bot_koshechka',name:'Кошечка',gender:'f',isVirtual:true},
+  {uid:'virtual_bot_elena',name:'Елена Прекрасная',gender:'f',isVirtual:true},
+  {uid:'virtual_bot_neznakomka',name:'Незнакомка',gender:'f',isVirtual:true},
+  {uid:'virtual_bot_olya_k',name:'Оля_К',gender:'f',isVirtual:true}
+];
+let _virtualBotsEnabled=false;
+let _virtualBotsUnsub=null;
 function isSU(){ return me && me.name.toLowerCase() === SUPERUSER.login && me.isSU; }
 let _moderationBanUnsub=null;
 function watchOwnModerationBan(uid){
@@ -868,9 +886,13 @@ onAuthStateChanged(auth,async user=>{
     watchOwnModerationBan(user.uid);
     ldRooms(); ldDMs(); ldIgnores();
     initUsersListener(); // live presence + sounds
+    initVirtualBotDisplay();
     openGen();
   }else{
     me=null;
+    if(_virtualBotsUnsub){_virtualBotsUnsub();_virtualBotsUnsub=null;}
+    _virtualBotsEnabled=false;
+    updateVirtualBotsToggle();
     g('su-dms-btn').style.display='none';
     if(_moderationBanUnsub){_moderationBanUnsub();_moderationBanUnsub=null;}
     g('auth').style.display='flex';
@@ -892,7 +914,7 @@ function openCh(id,type,title,icon,sub){
   const c=g('msgs'); c.innerHTML='';
   if(msgsRef)off(msgsRef);
   const path=type==='general'?'messages/general':type==='room'?`messages/rooms/${id}`:`messages/dms/${id}`;
-  const channelRef=query(ref(db,path),limitToLast(200));
+  const channelRef=query(ref(db,path),limitToLast(1000));
   msgsRef=channelRef;
   const reportReadError=err=>{
     console.error('Realtime Database message listener failed',err);
@@ -1444,6 +1466,50 @@ function ldUsers(){
   }
 }
 
+function updateVirtualBotsToggle(){
+  const button=g('su-bots-toggle');
+  if(!button)return;
+  const allowed=!!isSU();
+  button.style.display=allowed?'':'none';
+  button.disabled=!allowed;
+  button.textContent=`Виртуальные участники: ${_virtualBotsEnabled?'вкл':'выкл'}`;
+  button.setAttribute('aria-pressed',String(_virtualBotsEnabled));
+  button.title=_virtualBotsEnabled?'Выключить виртуальные профили':'Включить виртуальные профили';
+}
+function renderCurrentRoster(){
+  if(!me)return;
+  if(curType==='room'&&curCh)renderUList(_usersCache,curCh,true);
+  else if(!curType||curType==='general')renderUList(_usersCache,null,false);
+}
+function initVirtualBotDisplay(){
+  if(_virtualBotsUnsub){_virtualBotsUnsub();_virtualBotsUnsub=null;}
+  const settingRef=ref(db,'settings/virtualBotsEnabled');
+  const settingCb=snap=>{
+    _virtualBotsEnabled=snap.val()===true;
+    updateVirtualBotsToggle();
+    renderCurrentRoster();
+  };
+  settingRef.on('value',settingCb,err=>{
+    console.error('Could not read virtual profile setting',err);
+    if(isSU())toast('Не удалось прочитать настройку виртуальных профилей. Проверьте доступ Firebase.',7000);
+  });
+  _virtualBotsUnsub=()=>settingRef.off('value',settingCb);
+  updateVirtualBotsToggle();
+}
+window.toggleVirtualBots=async()=>{
+  if(!isSU()){toast('⛔ Нет прав');return;}
+  const button=g('su-bots-toggle');
+  if(button)button.disabled=true;
+  try{
+    await set(ref(db,'settings/virtualBotsEnabled'),!_virtualBotsEnabled);
+  }catch(err){
+    console.error('Could not change virtual profile setting',err);
+    toast('Не удалось изменить настройку виртуальных профилей. Проверьте доступ Firebase.',7000);
+  }finally{
+    if(button&&isSU())button.disabled=false;
+  }
+};
+
 function renderUList(usersMap, roomId, isRoom){
   const l = g('ul');
   if(!l || !me) return;
@@ -1457,16 +1523,19 @@ function renderUList(usersMap, roomId, isRoom){
     list = list.filter(u => isUserCurrentlyOnline(u));
   }
 
+  if(_virtualBotsEnabled) list=list.concat(VIRTUAL_BOTS);
   l.innerHTML = '';
   if(!list.length){ l.innerHTML='<div class="ni">Никого нет</div>'; return; }
   list.forEach(u=>{
     const gClass=u.gender==='f'?'uav-f':'uav-m';
     const photo=safeMediaSrc(u.profile?.photo||'');
     const avatar=photo?`<img src="${photo}" alt="Фото профиля">`:ini(u.name);
-    const el=document.createElement('div');el.className='ui';
-    const suBtns=isSU()?`<button class="kick-btn" title="Кикнуть" onclick="kickUser(event,'${u.uid}','${esc(u.name)}')">⚡</button>`:'';
-    el.innerHTML=`<div class="uav ${gClass}">${avatar}</div><div class="u-labels"><span class="un">${esc(u.name)}</span>${u.profile?.displayName?`<span class="u-profile-name">${esc(u.profile.displayName)}</span>`:''}</div><div class="ud on"></div>${suBtns}`;
-    if(u.uid!==me.uid){
+    const isVirtual=!!u.isVirtual;
+    const el=document.createElement('div');el.className='ui'+(isVirtual?' virtual-user':'');
+    const profileLine=isVirtual?'<span class="u-profile-name"></span>':(u.profile?.displayName?`<span class="u-profile-name">${esc(u.profile.displayName)}</span>`:'');
+    const suBtns=isSU()&&!isVirtual?`<button class="kick-btn" title="Кикнуть" onclick="kickUser(event,'${u.uid}','${esc(u.name)}')">⚡</button>`:'';
+    el.innerHTML=`<div class="uav ${gClass}">${avatar}</div><div class="u-labels"><span class="un">${esc(u.name)}</span>${profileLine}</div><div class="ud on"></div>${suBtns}`;
+    if(!isVirtual&&u.uid!==me.uid){
       el.onmouseenter=()=>{
         clearTimeout(el._userClickTimer);
         const r=el.getBoundingClientRect();
